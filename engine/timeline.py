@@ -1,4 +1,5 @@
-﻿import numpy as np
+﻿import math
+import numpy as np
 from .constitution import Palette, Specs
 
 def hex_to_rgb(hex_color: str) -> np.ndarray:
@@ -20,39 +21,43 @@ class TimelineController:
         self.pine = hex_to_rgb(Palette.PINE_GREEN)
         self.night = (self.pine * Palette.NIGHT_PINE_SCALE).astype(np.float32)
 
+    @staticmethod
+    def compute_solar_angle(t_cycle: float) -> float:
+        phase = (t_cycle / Specs.CORE_SEC) * 2.0 * math.pi
+        return phase + 1.15
+
     def get_state(self, real_t: float) -> dict:
         t = (real_t * self.time_scale) % Specs.CORE_SEC
         if self.mode == "sleep":
-            return {"chapter": 3, "sky_color": self.night, "is_night_locked": True, "is_sleep": True, "light_intensity": 0.14}
+            return {
+                "chapter": 3, "sky_color": self.night, "is_night_locked": True,
+                "is_sleep": True, "light_intensity": 0.14,
+                "sun_altitude": -0.85, "moon_altitude": 0.72, "solar_angle": -math.pi * 0.4,
+            }
 
-        day_end = 3 * Specs.CHAPTER_SEC
-        dawn_dur = 2100.0  # 35 minutes ultra-smooth dawn transition
-        dawn_start = Specs.CORE_SEC - dawn_dur
+        angle = self.compute_solar_angle(t)
+        sun_alt = math.sin(angle)
+        ch = int(t // Specs.CHAPTER_SEC)
 
-        if t >= dawn_start:
-            p = (t - dawn_start) / dawn_dur
-            s_p = p * p * (3.0 - 2.0 * p)
-            if p < 0.45:
-                sky = lerp_color(self.night, self.pine * 0.78, p / 0.45)
-            elif p < 0.78:
-                sky = lerp_color(self.pine * 0.78, self.clay, (p - 0.45) / 0.33)
-            else:
-                sky = lerp_color(self.clay, self.muted, (p - 0.78) / 0.22)
-            return {"chapter": 3, "sky_color": sky, "is_night_locked": True, "light_intensity": 0.15 + 0.85 * s_p}
+        if sun_alt >= 0.45:
+            sky = lerp_color(self.muted, self.cream, (sun_alt - 0.45) / 0.55)
+            lum = 0.92 + 0.08 * ((sun_alt - 0.45) / 0.55)
+        elif sun_alt >= 0.15:
+            sky = lerp_color(self.clay, self.muted, (sun_alt - 0.15) / 0.30)
+            lum = 0.68 + 0.24 * ((sun_alt - 0.15) / 0.30)
+        elif sun_alt >= -0.06:
+            dusk_base = lerp_color(self.pine * 0.65, self.clay, 0.75)
+            sky = lerp_color(dusk_base, self.clay, (sun_alt + 0.06) / 0.21)
+            lum = 0.35 + 0.33 * ((sun_alt + 0.06) / 0.21)
+        elif sun_alt >= -0.22:
+            twilight = lerp_color(self.night, self.pine * 0.65, 0.85)
+            sky = lerp_color(self.night, twilight, (sun_alt + 0.22) / 0.16)
+            lum = 0.15 + 0.20 * ((sun_alt + 0.22) / 0.16)
+        else:
+            sky, lum = self.night, 0.15
 
-        if t < day_end:
-            day_p = t / day_end
-            ch = int(t // Specs.CHAPTER_SEC)
-            if day_p < 0.58:
-                sky = lerp_color(self.muted, self.cream, day_p / 0.58)
-                lum = 1.0
-            elif day_p < 0.82:
-                sky = lerp_color(self.cream, self.clay, (day_p - 0.58) / 0.24)
-                lum = lerp_color(np.array([1.0]), np.array([0.72]), (day_p - 0.58) / 0.24)[0]
-            else:
-                u = (day_p - 0.82) / 0.18
-                sky = lerp_color(self.clay, self.night, u)
-                lum = lerp_color(np.array([0.72]), np.array([0.15]), u)[0]
-            return {"chapter": ch, "sky_color": sky, "is_night_locked": False, "light_intensity": float(lum)}
-
-        return {"chapter": 3, "sky_color": self.night, "is_night_locked": True, "light_intensity": 0.15}
+        return {
+            "chapter": ch, "sky_color": sky, "is_night_locked": bool(sun_alt < -0.05),
+            "is_sleep": False, "light_intensity": float(lum),
+            "sun_altitude": float(sun_alt), "moon_altitude": float(-sun_alt), "solar_angle": float(angle),
+        }
